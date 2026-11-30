@@ -1,73 +1,36 @@
 # frozen_string_literal: true
 
 class Seeds
-  attr_reader :data, :packs
+  attr_reader :packs
 
   def initialize
-    path = Rails.root.join('lib', 'cards', 'full.json')
-    @data = JSON.parse File.read(path)
-    @packs = data['metadata']
+    path = Rails.root.join('lib', 'cards', 'cah-all-full-pretty.json')
+    @packs = JSON.parse(File.read(path))
   end
 
   def import
-    import_packs
-    import_white_cards
-    import_black_cards
-  end
+    packs.each do |pack_data|
+      # Keep official CAH packs (or remove this line to import all 427 packs)
+      # next unless pack_data['official'] || pack_data['name'].to_s.start_with?('Cards Against Humanity')
 
-  private
+      pack = Pack.where(name: pack_data['name']).first_or_create!
 
-  def import_packs
-    packs.each do |_key, pack_data|
-      # Only import official cards
-      next unless pack_data['official']
+      Array(pack_data['white']).each do |card|
+        break if Rails.env.test? && WhiteCard.count >= 30
 
-      Pack.where(name: pack_data['name']).first_or_create!
-    end
-  end
+        text = card.is_a?(Hash) ? card['text'] : card
+        next if text.blank?
 
-  def import_white_cards
-    data['white'].each do |card|
-      break if Rails.env.test? && WhiteCard.count >= 30
-
-      deck      = card['deck']
-      pack_name = packs.dig(deck, 'name')
-
-      next unless packs.dig(deck, 'official')
-
-      pack = packs.dig(deck, 'record') || begin
-        Pack.find_by(name: pack_name) do |pack|
-          packs[deck]['record'] = pack
-        end
+        WhiteCard.where(text: text).first_or_create!(pack: pack)
       end
 
-      next if pack.blank?
+      Array(pack_data['black']).each do |card|
+        break if Rails.env.test? && BlackCard.count >= 10
+        next unless card.is_a?(Hash)
+        next if card['pick'].to_i > 1 || card['text'].blank?
 
-      WhiteCard.where(text: card['text']).first_or_create!(pack: pack)
-    end
-  end
-
-  def import_black_cards
-    data['black'].each do |card|
-      break if Rails.env.test? && BlackCard.count >= 10
-
-      # Multipick cards aren't supported yet.
-      next if card['pick'] > 1
-
-      deck      = card['deck']
-      pack_name = packs.dig(deck, 'name')
-
-      next unless packs.dig(deck, 'official')
-
-      pack = packs.dig(deck, 'record') || begin
-        Pack.find_by(name: pack_name) do |pack|
-          packs[deck]['record'] = pack
-        end
+        BlackCard.where(text: card['text']).first_or_create!(pack: pack)
       end
-
-      next if pack.blank?
-
-      BlackCard.where(text: card['text']).first_or_create!(pack: pack)
     end
   end
 end
